@@ -1,0 +1,74 @@
+from django.core.exceptions import ValidationError
+from django.core.validators import FileExtensionValidator
+from django.db import models
+from django.utils import timezone
+
+
+class Appointment(models.Model):
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "En attente"
+        CONFIRMED = "CONFIRMED", "Confirmé"
+        CANCELLED = "CANCELLED", "Annulé"
+
+    doctor = models.ForeignKey(
+        "AccountApp.Doctor",
+        on_delete=models.CASCADE,
+        related_name="appointments",
+        verbose_name="Médecin",
+    )
+    patient = models.ForeignKey(
+        "AccountApp.Patient",
+        on_delete=models.CASCADE,
+        related_name="appointments",
+        verbose_name="Patient",
+    )
+    appointment_date = models.DateTimeField("Date du rendez-vous")
+    duration_minutes = models.PositiveIntegerField("Durée (minutes)", default=30)
+    reason = models.TextField("Motif")
+    prescription = models.FileField(
+        "Ordonnance",
+        upload_to="prescriptions/",
+        blank=True,
+        validators=[FileExtensionValidator(allowed_extensions=["pdf"])],
+    )
+    status = models.CharField(
+        "Statut", max_length=10, choices=Status.choices, default=Status.PENDING
+    )
+    created_at = models.DateTimeField("Créé le", auto_now_add=True)
+    updated_at = models.DateTimeField("Modifié le", auto_now=True)
+
+    class Meta:
+        verbose_name = "Rendez-vous"
+        verbose_name_plural = "Rendez-vous"
+        ordering = ["appointment_date"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["doctor", "appointment_date"],
+                name="unique_doctor_appointment_date",
+            )
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.appointment_date is None:
+            return
+        date_changed = True
+        if self.pk:
+            old_date = (
+                Appointment.objects.filter(pk=self.pk)
+                .values_list("appointment_date", flat=True)
+                .first()
+            )
+            date_changed = old_date != self.appointment_date
+        if date_changed and self.appointment_date <= timezone.now():
+            raise ValidationError(
+                {"appointment_date": "La date du rendez-vous doit être postérieure à maintenant."}
+            )
+
+    def __str__(self):
+        return (
+            f"{self.patient.last_name} {self.patient.first_name} - "
+            f"Dr {self.doctor.last_name} - "
+            f"{timezone.localtime(self.appointment_date):%d/%m/%Y %H:%M}"
+        )
